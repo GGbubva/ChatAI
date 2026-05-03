@@ -1,0 +1,227 @@
+// FULLSTACK AI CHAT APP (Next.js 14 App Router)
+// =============================================
+// Tech: Next.js, Tailwind, OpenAI API, MongoDB (optional)
+
+// =========================
+// 1. PROJECT STRUCTURE
+// =========================
+/*
+/app
+  /api/chat/route.ts
+  /api/admin/route.ts
+  /page.tsx
+  /admin/page.tsx
+/components
+  ChatWindow.tsx
+  Sidebar.tsx
+  Message.tsx
+/lib
+  openai.ts
+  db.ts
+/styles
+  globals.css
+.env
+*/
+
+// =========================
+// 2. OPENAI CONFIG
+// =========================
+// /lib/openai.ts
+import OpenAI from "openai";
+
+export const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
+});
+
+// =========================
+// 3. CHAT API (STREAMING)
+// =========================
+// /app/api/chat/route.ts
+import { openai } from "@/lib/openai";
+
+export async function POST(req: Request) {
+  try {
+    const { messages } = await req.json();
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages,
+      stream: true,
+    });
+
+    const stream = new ReadableStream({
+      async start(controller) {
+        for await (const chunk of response) {
+          const content = chunk.choices[0]?.delta?.content || "";
+          controller.enqueue(content);
+        }
+        controller.close();
+      },
+    });
+
+    return new Response(stream);
+  } catch (e) {
+    return new Response("Error", { status: 500 });
+  }
+}
+
+// =========================
+// 4. ADMIN API
+// =========================
+// /app/api/admin/route.ts
+let conversations: any[] = [];
+
+export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const code = searchParams.get("code");
+
+  if (code !== "0001201") {
+    return new Response("Unauthorized", { status: 401 });
+  }
+
+  return Response.json({ conversations });
+}
+
+export async function DELETE(req: Request) {
+  conversations = [];
+  return Response.json({ success: true });
+}
+
+// =========================
+// 5. MAIN PAGE
+// =========================
+// /app/page.tsx
+"use client";
+
+import { useState } from "react";
+
+export default function Home() {
+  const [messages, setMessages] = useState<any[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const sendMessage = async () => {
+    if (!input) return;
+
+    const newMessages = [...messages, { role: "user", content: input }];
+    setMessages(newMessages);
+    setInput("");
+    setLoading(true);
+
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ messages: newMessages }),
+    });
+
+    const reader = res.body?.getReader();
+    let aiMessage = "";
+
+    while (true) {
+      const { done, value } = await reader!.read();
+      if (done) break;
+
+      aiMessage += new TextDecoder().decode(value);
+      setMessages([...newMessages, { role: "assistant", content: aiMessage }]);
+    }
+
+    setLoading(false);
+  };
+
+  return (
+    <div className="flex h-screen bg-black text-white">
+      <div className="w-64 border-r border-gray-800 p-4">History</div>
+
+      <div className="flex flex-col flex-1">
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {messages.map((m, i) => (
+            <div key={i} className={m.role === "user" ? "text-right" : "text-left"}>
+              {m.content}
+            </div>
+          ))}
+          {loading && <div>AI is typing...</div>}
+        </div>
+
+        <div className="p-4 border-t border-gray-800">
+          <input
+            className="w-full p-3 bg-gray-900 rounded-xl"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =========================
+// 6. ADMIN PANEL PAGE
+// =========================
+// /app/admin/page.tsx
+"use client";
+
+import { useState } from "react";
+
+export default function Admin() {
+  const [code, setCode] = useState("");
+  const [data, setData] = useState<any>(null);
+
+  const login = async () => {
+    const res = await fetch(`/api/admin?code=${code}`);
+    if (res.ok) {
+      setData(await res.json());
+    }
+  };
+
+  return (
+    <div className="p-10 text-white bg-black min-h-screen">
+      {!data ? (
+        <div>
+          <input
+            placeholder="Admin code"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            className="p-2 bg-gray-800"
+          />
+          <button onClick={login}>Enter</button>
+        </div>
+      ) : (
+        <div>
+          <h1>Admin Panel</h1>
+          <pre>{JSON.stringify(data, null, 2)}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// =========================
+// 7. STYLES (TAILWIND)
+// =========================
+// globals.css
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+// =========================
+// 8. .ENV EXAMPLE
+// =========================
+/*
+OPENAI_API_KEY=your_key_here
+MONGODB_URI=your_db_uri
+JWT_SECRET=secret
+*/
+
+// =========================
+// 9. RUN INSTRUCTIONS
+// =========================
+/*
+1. npx create-next-app@latest ai-chat
+2. cd ai-chat
+3. npm install openai
+4. npm install tailwindcss
+5. setup tailwind
+6. add files above
+7. create .env
+8. npm run dev
+*/
